@@ -1,0 +1,33 @@
+config {
+  tags: ["assertions", "analytics"],
+  type: "assertion",
+  description: "analytics.sales holds exactly the completed orders of real customers in fact_sales, and analytics.customers exactly the people who placed them. A mismatch means the analytics layer and the house rules have drifted apart."
+}
+
+WITH expected AS (
+  SELECT
+    COUNT(*)                                      AS sales,
+    SUM(f.total_amount)                           AS gross_revenue,
+    COUNT(DISTINCT LOWER(c.customer_email))       AS customers
+  FROM ${ref("postcard_company_core", "fact_sales")} f
+  JOIN ${ref("postcard_company_core", "dim_customer")} c ON f.customer_key = c.customer_key
+  WHERE f.order_status = 'completed'
+    AND NOT ${house_rules.isTestAccount("c.customer_email")}
+),
+
+actual AS (
+  SELECT
+    (SELECT COUNT(*) FROM ${ref("postcard_company_analytics", "sales")})            AS sales,
+    (SELECT SUM(gross_revenue) FROM ${ref("postcard_company_analytics", "sales")})  AS gross_revenue,
+    (SELECT COUNT(*) FROM ${ref("postcard_company_analytics", "customers")})        AS customers
+)
+
+SELECT
+  e.sales AS expected_sales, a.sales AS actual_sales,
+  e.gross_revenue AS expected_gross_revenue, a.gross_revenue AS actual_gross_revenue,
+  e.customers AS expected_customers, a.customers AS actual_customers
+FROM expected e
+CROSS JOIN actual a
+WHERE e.sales != a.sales
+   OR ABS(e.gross_revenue - a.gross_revenue) > 1
+   OR e.customers != a.customers

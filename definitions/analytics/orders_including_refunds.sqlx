@@ -1,0 +1,39 @@
+config {
+  tags: ["analytics", "schedule_daily"],
+  type: "table",
+  schema: "postcard_company_analytics",
+  description: "Every customer order, whatever became of it: completed, refunded or cancelled. Use this only for questions about refunds and cancellations. For revenue, volumes and anything else about what was sold, use `sales`, which holds only the orders that count. Orders placed by internal test accounts are not here.",
+  columns: analytics_docs.ORDERS_INCLUDING_REFUNDS_COLUMNS,
+  bigquery: {
+    partitionBy: "DATE_TRUNC(order_date, MONTH)",
+    clusterBy: ["sales_route", "sales_channel"]
+  }
+}
+
+SELECT
+  f.sales_key                                                    AS order_id,
+  f.transaction_date                                             AS order_date,
+  f.order_status,
+  f.order_status = 'completed'                                   AS is_counted_sale,
+  ${house_rules.fiscalYear("f.transaction_date")}                AS fiscal_year,
+  ${house_rules.fiscalQuarter("f.transaction_date")}             AS fiscal_quarter,
+  -- A person is an email. dim_customer holds one row per source system, so
+  -- its key would count the same person once per reseller they bought through.
+  TO_HEX(MD5(LOWER(c.customer_email)))                           AS customer_id,
+  c.customer_country                                             AS buyer_country,
+  f.product_key,
+  ch.channel_name                                                AS sales_channel,
+  IF(f.sales_agent_key = 0, 'direct', 'reseller')                AS sales_route,
+  IF(f.sales_agent_key = 0, NULL, a.reseller_name)               AS reseller_name,
+  f.qty                                                          AS quantity,
+  ROUND(f.total_amount, 2)                                       AS gross_revenue,
+  -- Direct sales carry a NULL commission in the fact table. Left as NULL,
+  -- `gross - commission` is NULL too and SUM drops every direct sale.
+  ROUND(COALESCE(f.commissionpaid, 0), 2)                        AS reseller_commission,
+  ROUND(f.total_amount - COALESCE(f.commissionpaid, 0), 2)       AS net_revenue,
+  ROUND(SAFE_DIVIDE(f.total_amount, f.qty), 2)                   AS unit_price_paid
+FROM ${ref("postcard_company_core", "fact_sales")} f
+JOIN ${ref("postcard_company_core", "dim_customer")} c ON f.customer_key = c.customer_key
+LEFT JOIN ${ref("postcard_company_core", "dim_channel")} ch ON f.channel_key = ch.channel_key
+LEFT JOIN ${ref("postcard_company_core", "dim_sales_agent")} a ON f.sales_agent_key = a.sales_agent_key
+WHERE NOT ${house_rules.isTestAccount("c.customer_email")}

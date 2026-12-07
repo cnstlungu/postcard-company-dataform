@@ -1,0 +1,22 @@
+config {
+  tags: ["analytics", "schedule_daily"],
+  type: "view",
+  schema: "postcard_company_analytics",
+  description: "The postcard catalogue as it stands today: one row per postcard, with the place it shows and its current list price.",
+  columns: analytics_docs.PRODUCT_COLUMNS
+}
+
+SELECT
+  p.product_key,
+  p.product_name,
+  SPLIT(p.product_name, ' - ')[SAFE_OFFSET(0)]                       AS postcard_format,
+  -- The catalogue writes some cities as 'Wien (Vienna)'. Someone asking about
+  -- Vienna should not need to know that.
+  COALESCE(REGEXP_EXTRACT(g.city_name, r'\((.+)\)'), g.city_name)    AS postcard_city,
+  TRIM(REGEXP_REPLACE(g.city_name, r'\(.+\)', ''))                   AS postcard_city_local_name,
+  g.country_name                                                     AS postcard_country,
+  g.region_name                                                      AS postcard_region,
+  p.product_price                                                    AS current_list_price
+FROM ${ref("postcard_company_core", "dim_product")} p
+LEFT JOIN ${ref("postcard_company_core", "dim_geography")} g ON p.geography_key = g.geography_key
+WHERE p.is_current
