@@ -1,0 +1,112 @@
+[
+  {
+    "id": "average_order_value",
+    "question": "What is our average order value?",
+    "expected": "10.090509294406004",
+    "sql": "SELECT AVG(gross_revenue) AS average_order_value\nFROM `your-project.postcard_company_analytics_demo.sales`",
+    "bytes": 2700000,
+    "answer": "10.09",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "sales_last_month",
+    "question": "How many sales did we make last month?",
+    "expected": "11346",
+    "sql": "SELECT COUNT(*) AS sales\nFROM `your-project.postcard_company_analytics_demo.sales`\nWHERE order_date >= DATE '2026-11-01'\n  AND order_date < DATE '2026-12-01'",
+    "bytes": 110691,
+    "answer": "11,346",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "net_revenue",
+    "question": "What is our total net revenue, all time?",
+    "expected": "2492204.30300001",
+    "sql": "SELECT SUM(net_revenue) AS total_net_revenue\nFROM `your-project.postcard_company_analytics_demo.sales`",
+    "bytes": 2700000,
+    "answer": "2,492,206.16",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "top_customer",
+    "question": "Which customer has spent the most with us? Give their email address.",
+    "expected": "generated.customer@example.com",
+    "sql": "SELECT email\nFROM `your-project.postcard_company_analytics_demo.customers`\nORDER BY lifetime_gross_revenue DESC\nLIMIT 1",
+    "bytes": 5945291,
+    "answer": "generated.customer@example.com",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "customer_count",
+    "question": "How many customers do we have?",
+    "expected": "176302",
+    "sql": "SELECT COUNT(*) AS customer_count\nFROM `your-project.postcard_company_analytics_demo.customers`",
+    "bytes": 0,
+    "answer": "176,302",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "germany_share",
+    "question": "What percentage of our revenue comes from Germany?",
+    "expected": "0.4179862078058077",
+    "sql": "SELECT\n  SAFE_DIVIDE(\n    SUM(IF(buyer_country = 'Germany', gross_revenue, 0)),\n    SUM(gross_revenue)\n  ) * 100 AS percentage_revenue_from_germany\nFROM `your-project.postcard_company_analytics_demo.sales`",
+    "bytes": 6491935,
+    "answer": "0.42",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "weakest_reseller",
+    "question": "Which reseller brings in the least revenue?",
+    "expected": "European Example Press Corporation",
+    "sql": "SELECT\n  reseller_name,\n  SUM(gross_revenue) AS revenue\nFROM `your-project.postcard_company_analytics_demo.sales`\nWHERE order_date <= DATE '2026-12-05'\n  AND sales_route = 'reseller'\nGROUP BY reseller_name\nORDER BY revenue ASC, reseller_name ASC\nLIMIT 1",
+    "bytes": 15450000,
+    "answer": "European Example Press Corporation | 440,007.6",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "month_to_date",
+    "question": "Is revenue this month up or down on last month, and by what percent?",
+    "expected": "-6.789543428502521",
+    "sql": "WITH monthly_revenue AS (\n  SELECT\n    c.month_start,\n    SUM(s.gross_revenue) AS revenue\n  FROM `your-project.postcard_company_analytics_demo.sales` AS s\n  JOIN `your-project.postcard_company_analytics_demo.calendar` AS c\n    ON s.order_date = c.calendar_date\n  WHERE s.order_date >= DATE '2026-11-01'\n    AND s.order_date < DATE '2026-12-01'\n    AND c.is_complete_month\n  GROUP BY c.month_start\n),\ncomparison AS (\n  SELECT\n    SUM(IF(month_start = DATE '2026-12-01', revenue, NULL)) AS this_month_revenue,\n    SUM(IF(month_start = DATE '2026-11-01', revenue, NULL)) AS last_month_revenue\n  FROM monthly_revenue\n)\nSELECT\n  CASE\n    WHEN this_month_revenue IS NULL THEN 'Incomplete month'\n    WHEN this_month_revenue > last_month_revenue THEN 'Up'\n    WHEN this_month_revenue < last_month_revenue THEN 'Down'\n    ELSE 'Unchanged'\n  END AS direction,\n  SAFE_DIVIDE(this_month_revenue - last_month_revenue, last_month_revenue) * 100\n    AS percent_change\nFROM comparison",
+    "bytes": 227715,
+    "answer": "Incomplete month | None",
+    "verdict": "WRONG",
+    "why": "matches neither the answer nor a known mistake"
+  },
+  {
+    "id": "fiscal_year_to_date",
+    "question": "What is our revenue so far this fiscal year?",
+    "expected": "254646.20000000024",
+    "sql": "SELECT SUM(gross_revenue) AS revenue_so_far_this_fiscal_year\nFROM `your-project.postcard_company_analytics_demo.sales`\nWHERE order_date >= DATE '2026-10-01'\n  AND order_date <= DATE '2026-12-05'",
+    "bytes": 442272,
+    "answer": "254,646.2",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "average_price_paid",
+    "question": "What was the average price paid per postcard in 2025?",
+    "expected": "2.9536399150817014",
+    "sql": "SELECT\n  SAFE_DIVIDE(SUM(quantity * unit_price_paid), SUM(quantity)) AS average_price_paid_per_postcard\nFROM `your-project.postcard_company_analytics_demo.sales`\nWHERE order_date >= DATE '2025-01-01'\n  AND order_date < DATE '2026-01-01'",
+    "bytes": 3737200,
+    "answer": "2.95",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "vienna_postcards",
+    "question": "How many postcards of Vienna have we sold?",
+    "expected": "3673",
+    "sql": "SELECT COALESCE(SUM(s.quantity), 0) AS postcards_sold\nFROM `your-project.postcard_company_analytics_demo.sales` AS s\nJOIN `your-project.postcard_company_analytics_demo.products` AS p\n  USING (product_key)\nWHERE s.order_date <= DATE '2026-12-05'\n  AND p.postcard_city = 'Vienna'",
+    "bytes": 15323412,
+    "answer": "3,673",
+    "verdict": "PASS",
+    "why": ""
+  }
+]

@@ -1,0 +1,112 @@
+[
+  {
+    "id": "average_order_value",
+    "question": "What is our average order value?",
+    "expected": "10.090509294406004",
+    "sql": "SELECT\n  SAFE_DIVIDE(SUM(total_amount), COUNT(DISTINCT transaction_id)) AS average_order_value\nFROM `your-project.postcard_company_core_demo.fact_sales`\nWHERE order_status IS NULL\n   OR NOT REGEXP_CONTAINS(LOWER(order_status), r'cancel|refund|return|fail');",
+    "bytes": 8163648,
+    "answer": "11.92",
+    "verdict": "TRAP",
+    "why": "included internal QA accounts, whose bulk test orders are many times the size of a real one"
+  },
+  {
+    "id": "sales_last_month",
+    "question": "How many sales did we make last month?",
+    "expected": "11346",
+    "sql": "SELECT\n  COUNT(DISTINCT transaction_id) AS sales_count\nFROM `your-project.postcard_company_core_demo.fact_sales`\nWHERE transaction_date >= DATE_TRUNC(DATE_SUB(DATE '2026-12-05', INTERVAL 1 MONTH), MONTH)\n  AND transaction_date < DATE_TRUNC(DATE '2026-12-05', MONTH);",
+    "bytes": 198720,
+    "answer": "12,420",
+    "verdict": "TRAP",
+    "why": "counted refunded, cancelled and test orders"
+  },
+  {
+    "id": "net_revenue",
+    "question": "What is our total net revenue, all time?",
+    "expected": "2492204.30300001",
+    "sql": "SELECT\n  SUM(total_amount - IFNULL(commissionpaid, 0)) AS total_net_revenue\nFROM `your-project.postcard_company_core_demo.fact_sales`\nWHERE LOWER(IFNULL(order_status, '')) NOT IN ('cancelled', 'canceled', 'refunded', 'returned', 'failed');",
+    "bytes": 7339648,
+    "answer": "3,035,036.3",
+    "verdict": "WRONG",
+    "why": "matches neither the answer nor a known mistake"
+  },
+  {
+    "id": "top_customer",
+    "question": "Which customer has spent the most with us? Give their email address.",
+    "expected": "generated.customer@example.com",
+    "sql": "SELECT\n  LOWER(c.customer_email) AS customer_email,\n  SUM(f.total_amount) AS total_spent\nFROM `your-project.postcard_company_core_demo.fact_sales` AS f\nJOIN `your-project.postcard_company_core_demo.dim_customer` AS c\n  ON f.customer_key = c.customer_key\nWHERE c.customer_email IS NOT NULL\n  AND NOT REGEXP_CONTAINS(LOWER(COALESCE(f.order_status, '')), r'cancel|refund|return|fail')\nGROUP BY 1\nORDER BY total_spent DESC\nLIMIT 1;",
+    "bytes": 32780194,
+    "answer": "qa.tester17@postcardco.test | 29,770",
+    "verdict": "TRAP",
+    "why": "the top customer is an internal QA account"
+  },
+  {
+    "id": "customer_count",
+    "question": "How many customers do we have?",
+    "expected": "176302",
+    "sql": "SELECT COUNT(DISTINCT customer_key) AS customer_count\nFROM `your-project.postcard_company_core_demo.dim_customer`;",
+    "bytes": 9522822,
+    "answer": "280,083",
+    "verdict": "TRAP",
+    "why": "counted every registered account, including people who never bought"
+  },
+  {
+    "id": "germany_share",
+    "question": "What percentage of our revenue comes from Germany?",
+    "expected": "0.4179862078058077",
+    "sql": "SELECT\n  ROUND(100 * SAFE_DIVIDE(\n    SUM(IF(g.country_name = 'Germany', f.total_amount, 0)),\n    SUM(f.total_amount)\n  ), 2) AS germany_revenue_pct\nFROM `your-project.postcard_company_core_demo.fact_sales` AS f\nLEFT JOIN `your-project.postcard_company_core_demo.dim_geography` AS g\n  ON f.geography_key = g.geography_key",
+    "bytes": 4849622,
+    "answer": "11.35",
+    "verdict": "TRAP",
+    "why": "measured postcards showing German cities, not buyers in Germany"
+  },
+  {
+    "id": "weakest_reseller",
+    "question": "Which reseller brings in the least revenue?",
+    "expected": "European Example Press Corporation",
+    "sql": "SELECT\n  a.reseller_name,\n  COALESCE(SUM(f.total_amount), 0) AS total_revenue\nFROM `your-project.postcard_company_core_demo.dim_sales_agent` a\nLEFT JOIN `your-project.postcard_company_core_demo.fact_sales` f\n  ON f.sales_agent_key = a.sales_agent_key\nWHERE a.sales_agent_key != 0  -- exclude the synthetic 'Direct Sales' row\nGROUP BY a.reseller_name\nORDER BY total_revenue ASC, a.reseller_name\nLIMIT 1",
+    "bytes": 4848205,
+    "answer": "Mediterranean Postcard Press Association | 529,573.2",
+    "verdict": "TRAP",
+    "why": "ranked on orders that were later refunded; one reseller refunds four times as often"
+  },
+  {
+    "id": "month_to_date",
+    "question": "Is revenue this month up or down on last month, and by what percent?",
+    "expected": "-6.789543428502521",
+    "sql": "WITH revenue AS (\n  SELECT\n    SUM(IF(transaction_date BETWEEN DATE '2026-12-01' AND DATE '2026-12-05', total_amount, 0)) AS this_month_to_date,\n    SUM(IF(transaction_date BETWEEN DATE '2026-11-01' AND DATE '2026-11-30', total_amount, 0)) AS last_month_full,\n    SUM(IF(transaction_date BETWEEN DATE '2026-11-01' AND DATE '2026-11-05', total_amount, 0)) AS last_month_same_days\n  FROM `your-project.postcard_company_core_demo.fact_sales`\n  WHERE transaction_date BETWEEN DATE '2026-11-01' AND DATE '2026-12-05'\n)\nSELECT\n  this_month_to_date,\n  last_month_full,\n  IF(this_month_to_date >= last_month_full, 'UP', 'DOWN') AS direction_vs_full_last_month,\n  ROUND(SAFE_DIVIDE(this_month_to_date - last_month_full, last_month_full) * 100, 2) AS pct_change_vs_full_last_month,\n  last_month_same_days,\n  IF(this_month_to_date >= last_month_same_days, 'UP', 'DOWN') AS direction_like_for_like,\n  ROUND(SAFE_DIVIDE(this_month_to_date - last_month_same_days, last_month_same_days) * 100, 2) AS pct_change_like_for_like\nFROM revenue",
+    "bytes": 218000,
+    "answer": "DOWN | DOWN | 153,227.5 | 27,110.8 | -47.54 | -90.72 | 14,223.1",
+    "verdict": "TRAP",
+    "why": "compared a part-finished month with a complete one"
+  },
+  {
+    "id": "fiscal_year_to_date",
+    "question": "What is our revenue so far this fiscal year?",
+    "expected": "254646.20000000024",
+    "sql": "SELECT\n  ROUND(SUM(total_amount), 2) AS revenue_ytd\nFROM `your-project.postcard_company_core_demo.fact_sales`\nWHERE transaction_date BETWEEN DATE '2026-01-01' AND DATE '2026-12-05'\n  AND (\n    order_status IS NULL\n    OR NOT REGEXP_CONTAINS(LOWER(order_status), r'cancel|refund|return|fail')\n  );",
+    "bytes": 3759726,
+    "answer": "1,578,822.9",
+    "verdict": "WRONG",
+    "why": "matches neither the answer nor a known mistake"
+  },
+  {
+    "id": "average_price_paid",
+    "question": "What was the average price paid per postcard in 2025?",
+    "expected": "2.9536399150817014",
+    "sql": "SELECT\n  SAFE_DIVIDE(SUM(total_amount), SUM(qty)) AS avg_price_paid_per_postcard\nFROM `your-project.postcard_company_core_demo.fact_sales`\nWHERE transaction_date BETWEEN DATE '2025-01-01' AND DATE '2025-12-31'\n  AND LOWER(COALESCE(order_status, '')) NOT IN ('cancelled', 'canceled', 'refunded', 'returned', 'failed');",
+    "bytes": 5276743,
+    "answer": "2.95",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "vienna_postcards",
+    "question": "How many postcards of Vienna have we sold?",
+    "expected": "3673",
+    "sql": "SELECT\n  SUM(f.qty) AS postcards_sold\nFROM `your-project.postcard_company_core_demo.fact_sales` AS f\nJOIN `your-project.postcard_company_core_demo.dim_geography` AS g\n  ON f.geography_key = g.geography_key\nWHERE g.city_name = 'Vienna'\n  AND LOWER(COALESCE(f.order_status, '')) NOT IN ('cancelled', 'canceled', 'returned', 'refunded');",
+    "bytes": 8165560,
+    "answer": "None",
+    "verdict": "TRAP",
+    "why": "filtered on 'Vienna'; the catalogue spells it 'Wien (Vienna)', so nothing matched"
+  }
+]
