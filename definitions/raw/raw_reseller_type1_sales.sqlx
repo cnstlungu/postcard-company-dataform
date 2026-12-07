@@ -22,5 +22,6 @@ SELECT
   Created_Date          AS created_date,
   Reseller_ID           AS reseller_id,
   Transaction_ID        AS transaction_id,
+  Order_Status          AS order_status,
   CURRENT_TIMESTAMP()   AS loaded_timestamp
 FROM ${ref("postcard_company_raw_input", "resellers_type1")}

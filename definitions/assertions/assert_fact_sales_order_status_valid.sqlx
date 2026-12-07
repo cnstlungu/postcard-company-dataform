@@ -1,0 +1,10 @@
+config {
+  tags: ["assertions"],
+  type: "assertion",
+  description: "fact_sales — order_status is one of completed, refunded, cancelled. The three feeds spell it differently and staging lower-cases it; anything else means a feed introduced a status staging does not know."
+}
+
+SELECT transaction_id, order_status
+FROM ${ref("postcard_company_core", "fact_sales")}
+WHERE order_status IS NULL
+   OR order_status NOT IN ('completed', 'refunded', 'cancelled')

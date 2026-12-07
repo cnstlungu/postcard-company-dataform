@@ -21,6 +21,7 @@ WITH trans_resellers AS (
     CAST(created_date AS DATE)        AS created_date,
     CAST(reseller_id AS INT64)        AS reseller_id,
     CAST(transaction_id AS INT64)     AS transaction_id,
+    LOWER(order_status)               AS order_status,
     loaded_timestamp
   FROM ${ref("postcard_company_raw", "raw_reseller_type2_sales")}
   ${when(incremental(), `WHERE loaded_timestamp > (SELECT MAX(loaded_timestamp) FROM ${self()})`)}
@@ -41,6 +42,7 @@ SELECT
   s.commission_pct * CAST(t.total_amount AS NUMERIC)       AS commissionpaid,
   s.commission_pct                                         AS commissionpct,
   t.created_date,
+  t.order_status,
   t.loaded_timestamp
 FROM trans_resellers t
 LEFT JOIN ${ref("postcard_company_core", "dim_product")}      p  ON t.product_name  = p.product_name AND p.is_current = TRUE

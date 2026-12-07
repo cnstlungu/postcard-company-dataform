@@ -25,6 +25,7 @@ SELECT
   t.commissionpaid,
   t.product_price,
   t.transaction_date,
+  t.order_status,
   t.loaded_timestamp
 FROM ${ref("postcard_company_staging", "staging_transactions")} t
 LEFT JOIN ${ref("postcard_company_core", "dim_sales_agent")} sa ON t.reseller_id = sa.original_reseller_id
