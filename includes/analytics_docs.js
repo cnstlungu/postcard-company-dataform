@@ -60,8 +60,8 @@ const CALENDAR_COLUMNS = {
   day_name: "Day of the week, for example 'Monday'.",
   fiscal_year: "Financial year. It starts on 1 October and is named after the calendar year it ends in.",
   fiscal_quarter: "Quarter of the financial year, 1 to 4. Quarter 1 is October to December.",
-  has_sales_data: "TRUE up to and including the last day sales have been loaded for.",
-  is_complete_month: "TRUE when sales for the whole month have been loaded. The current month is FALSE until it ends; do not compare it with a complete month.",
+  has_sales_data: "TRUE from the first day sales exist for up to and including the last day they have been loaded for. FALSE for the earlier and later days of those years.",
+  is_complete_month: "TRUE when sales for the whole month have been loaded. The current month is FALSE until it ends, and so is the month the data starts in when it starts part-way through; do not compare either with a complete month.",
 };
 
 module.exports = {

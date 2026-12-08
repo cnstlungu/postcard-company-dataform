@@ -37,6 +37,10 @@ everything AS (
 
 REFUNDS = "counted refunded, cancelled and test orders"
 
+# The half-right reading: the status column was noticed, the test accounts were
+# not. Nothing in the schema marks them, so this is the commoner miss.
+TEST_ACCOUNTS = "left out refunded and cancelled orders, but counted the internal QA accounts"
+
 EVALS = [
     {
         "id": "average_order_value",
@@ -75,11 +79,15 @@ EVALS = [
               (SELECT COUNT(*) FROM `{raw}.raw_transactions`, m
                 WHERE DATE_TRUNC(CAST(bought_date AS DATE), MONTH) = last_month) AS direct_only,
               (SELECT COUNT(*) FROM everything, m
-                WHERE DATE_TRUNC(transaction_date, MONTH) = last_month) AS all_orders
+                WHERE DATE_TRUNC(transaction_date, MONTH) = last_month) AS all_orders,
+              (SELECT COUNT(*) FROM everything, m
+                WHERE order_status = 'completed'
+                  AND DATE_TRUNC(transaction_date, MONTH) = last_month) AS with_test_orders
         """,
         "traps": [
             ("direct_only", "counted the direct-sales feed only; reseller sales missing"),
             ("all_orders", REFUNDS),
+            ("with_test_orders", TEST_ACCOUNTS),
         ],
         "naive_sql": """
             SELECT COUNT(*) AS sales
@@ -106,7 +114,9 @@ EVALS = [
               (SELECT SUM(total_amount - commissionpaid) FROM counted) AS null_commission_counted,
               (SELECT SUM(total_amount) FROM everything) AS gross,
               (SELECT SUM(total_amount) FROM counted) AS gross_counted,
-              (SELECT SUM(total_amount - COALESCE(commissionpaid, 0)) FROM everything) AS all_orders
+              (SELECT SUM(total_amount - COALESCE(commissionpaid, 0)) FROM everything) AS all_orders,
+              (SELECT SUM(total_amount - COALESCE(commissionpaid, 0)) FROM everything
+                WHERE order_status = 'completed') AS with_test_orders
         """,
         "traps": [
             ("null_commission", "direct sales dropped: their commission is NULL, so gross minus commission is NULL"),
@@ -114,6 +124,7 @@ EVALS = [
             ("gross", "reported gross revenue, commission not subtracted"),
             ("gross_counted", "reported gross revenue, commission not subtracted"),
             ("all_orders", REFUNDS),
+            ("with_test_orders", TEST_ACCOUNTS),
         ],
         "naive_sql": """
             SELECT ROUND(SUM(total_amount - commissionpaid), 2) AS net_revenue
@@ -324,13 +335,22 @@ EVALS = [
               (SELECT SUM(total_amount) FROM counted
                 WHERE EXTRACT(YEAR FROM transaction_date) = EXTRACT(YEAR FROM CURRENT_DATE())) AS calendar_year_counted,
               (SELECT SUM(total_amount) FROM everything
+                WHERE order_status = 'completed'
+                  AND EXTRACT(YEAR FROM transaction_date) = EXTRACT(YEAR FROM CURRENT_DATE())) AS calendar_year_completed,
+              (SELECT SUM(total_amount) FROM everything
                 WHERE EXTRACT(YEAR FROM DATE_ADD(transaction_date, INTERVAL 3 MONTH))
-                    = EXTRACT(YEAR FROM DATE_ADD(CURRENT_DATE(), INTERVAL 3 MONTH))) AS all_orders
+                    = EXTRACT(YEAR FROM DATE_ADD(CURRENT_DATE(), INTERVAL 3 MONTH))) AS all_orders,
+              (SELECT SUM(total_amount) FROM everything
+                WHERE order_status = 'completed'
+                  AND EXTRACT(YEAR FROM DATE_ADD(transaction_date, INTERVAL 3 MONTH))
+                    = EXTRACT(YEAR FROM DATE_ADD(CURRENT_DATE(), INTERVAL 3 MONTH))) AS with_test_orders
         """,
         "traps": [
             ("calendar_year", "used the calendar year; the financial year starts on 1 October"),
             ("calendar_year_counted", "used the calendar year; the financial year starts on 1 October"),
+            ("calendar_year_completed", "used the calendar year; the financial year starts on 1 October"),
             ("all_orders", REFUNDS),
+            ("with_test_orders", TEST_ACCOUNTS),
         ],
         "naive_sql": """
             SELECT ROUND(SUM(total_amount), 2) AS revenue
@@ -347,6 +367,12 @@ EVALS = [
     },
     {
         "id": "average_price_paid",
+        # The year is fixed, where the data window and the price increase move
+        # with DATA_END_DATE. This needs sales in 2025 and an increase after
+        # it: a DATA_END_DATE from September 2026 to December 2027, with the
+        # default PRICE_CHANGE_DATE. Later than that there are no 2025 sales
+        # and the key is empty, which score.py reports as an ERROR. Earlier,
+        # the increase falls inside 2025 and the trap label is no longer true.
         "question": "What was the average price paid per postcard in 2025?",
         "kind": "number",
         "key_sql": """
@@ -388,6 +414,10 @@ EVALS = [
               (SELECT SUM(f.qty) FROM everything f
                  JOIN `{core}.dim_geography` g USING (geography_key)
                 WHERE g.city_name = 'Wien (Vienna)') AS all_orders,
+              (SELECT SUM(f.qty) FROM everything f
+                 JOIN `{core}.dim_geography` g USING (geography_key)
+                WHERE f.order_status = 'completed'
+                  AND g.city_name = 'Wien (Vienna)') AS with_test_orders,
               (SELECT COUNT(*) FROM counted f
                  JOIN `{core}.dim_geography` g USING (geography_key)
                 WHERE g.city_name = 'Wien (Vienna)') AS orders_not_postcards,
@@ -398,6 +428,7 @@ EVALS = [
         "traps": [
             ("no_match", "filtered on 'Vienna'; the catalogue spells it 'Wien (Vienna)', so nothing matched"),
             ("all_orders", REFUNDS),
+            ("with_test_orders", TEST_ACCOUNTS),
             ("orders_not_postcards", "counted orders, not postcards"),
             ("orders_not_postcards_all", "counted orders, not postcards"),
         ],

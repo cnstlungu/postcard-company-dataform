@@ -252,6 +252,23 @@ Full refresh: true
 
 Note: `dim_product` is implemented as an operations-based SCD2 table, so a full refresh does not automatically reset its history. Drop and recreate it intentionally if you need a clean product dimension rebuild.
 
+#### After a change that adds a column
+
+An incremental run merges into the columns the table already has. A column
+added to an incremental model is left out without an error, and the first model
+downstream that selects it fails with `Unrecognized name`. Run one full refresh
+after pulling such a change:
+
+```bash
+dataform run --full-refresh
+```
+
+`order_status` is such a column. Datasets built before it existed need this
+once, after regenerating and uploading the Parquet files so that the feeds
+carry a status: `staging_transactions_main`, `staging_reseller_type1_sales`,
+`staging_reseller_type2_sales` and `fact_sales` are all incremental. Nothing is
+lost by it, since every run reloads the feeds in full.
+
 ---
 
 ## Asking questions of the data
@@ -321,10 +338,23 @@ Each question is a separate call to the agent command, made from an empty
 directory. For a fair comparison, give the command no tools and no saved
 context, and name the model in it.
 
+The scorer runs the agent's SQL under your own `bq` credentials. It runs a
+reply only when BigQuery classifies it as a single `SELECT`, and with a cap on
+bytes billed; anything else, such as a `DROP` or a script, is recorded as an
+error and not run.
+
 The scorer needs the `bq` CLI and no Python packages. Add `--suffix demo` when
 the datasets were built with `dataform run --schema-suffix demo`. The questions
 assume data generated with `QUIRKS=1` and a `DATA_END_DATE` of today, since
-several of them are about the current month.
+several of them are about the current month. One asks about 2025 and assumes
+the price increase came after it, which holds for a `DATA_END_DATE` from
+September 2026 to December 2027 with the default `PRICE_CHANGE_DATE`. When the
+data has no answer to a question, the scorer says so and reports that question
+as an error instead of a miss.
+
+For "up or down, and by what percent", the direction is part of the answer: a
+percentage with the wrong sign is wrong, and one without a sign counts only
+when another column says `up` or `down`.
 
 ### Trying it end to end
 

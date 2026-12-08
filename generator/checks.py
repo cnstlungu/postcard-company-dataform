@@ -62,7 +62,10 @@ def check(name):
 
 def run_generator(outdir, **env_overrides):
     """Run generate.py into `outdir`; return the CompletedProcess."""
-    env = {**os.environ, "INPUT_FILES_PATH": str(outdir), "N_TRANSACTIONS": N_TRANSACTIONS}
+    # The quirks are switched on by a check that asks for them, never by the
+    # shell the checks are run from: .env.example invites `export QUIRKS=1`.
+    inherited = {k: v for k, v in os.environ.items() if k not in ("QUIRKS", "PRICE_CHANGE_DATE")}
+    env = {**inherited, "INPUT_FILES_PATH": str(outdir), "N_TRANSACTIONS": N_TRANSACTIONS}
     env.update({k: str(v) for k, v in env_overrides.items()})
     return subprocess.run(
         [sys.executable, str(GENERATE)],

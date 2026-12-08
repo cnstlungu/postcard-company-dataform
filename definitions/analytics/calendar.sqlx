@@ -20,8 +20,11 @@ SELECT
   FORMAT_DATE('%A', d.date_value)                 AS day_name,
   ${house_rules.fiscalYear("d.date_value")}       AS fiscal_year,
   ${house_rules.fiscalQuarter("d.date_value")}    AS fiscal_quarter,
-  d.date_value <= l.data_through                  AS has_sales_data,
-  LAST_DAY(d.date_value, MONTH) <= l.data_through AS is_complete_month
+  d.date_value BETWEEN l.data_from AND l.data_through  AS has_sales_data,
+  -- Both ends: the month the data starts in is as part-finished as the
+  -- month it ends in, unless the data starts on the 1st.
+  DATE_TRUNC(d.date_value, MONTH) >= l.data_from
+    AND LAST_DAY(d.date_value, MONTH) <= l.data_through AS is_complete_month
 FROM ${ref("postcard_company_core", "dim_date")} d
 CROSS JOIN loaded l
 WHERE d.date_value BETWEEN DATE_TRUNC(l.data_from, YEAR)

@@ -29,6 +29,7 @@ import json
 import math
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -50,6 +51,11 @@ LEVELS = {
 # A query from an agent may be wrong in expensive ways. Refuse anything that
 # would bill more than this.
 MAX_BYTES_BILLED = 1_000_000_000
+
+# It may also not be a query at all. The scorer runs under your own credentials,
+# and a DROP or a CREATE OR REPLACE bills nothing, so the cap above does not
+# stop it. Only a statement BigQuery itself classifies as this is run.
+READ_ONLY_STATEMENT = "SELECT"
 
 DEFAULT_TOLERANCE = {"number": 0.005, "percent": 0.25}  # relative; percentage points
 
@@ -86,9 +92,14 @@ class Warehouse:
         out = self._bq(sql, f"--max_rows={max_rows}", f"--maximum_bytes_billed={MAX_BYTES_BILLED}")
         return json.loads(out) if out else []
 
-    def bytes_scanned(self, sql):
-        """Bytes the query would process, from a dry run. Also validates it."""
-        return int(json.loads(self._bq(sql, "--dry_run"))["statistics"]["totalBytesProcessed"])
+    def dry_run(self, sql):
+        """Validate a query without running it: (bytes it would process, statement type).
+
+        The type is BigQuery's own: SELECT, or for example DROP_TABLE,
+        CREATE_TABLE_AS_SELECT, or SCRIPT for more than one statement.
+        """
+        stats = json.loads(self._bq(sql, "--dry_run"))["statistics"]
+        return int(stats.get("totalBytesProcessed") or 0), stats.get("query", {}).get("statementType", "")
 
     def describe(self, layers):
         """The tables, columns and descriptions of some layers, as prompt text."""
@@ -147,20 +158,58 @@ def _number(value):
     return None if math.isnan(number) else number
 
 
-def matches(value, expected, kind, tolerance):
-    """Whether one cell of an agent's result is the same answer as `expected`."""
+UP_WORDS = {"up", "increase", "increased", "higher", "rose", "grew", "growth", "gain"}
+DOWN_WORDS = {"down", "decrease", "decreased", "lower", "fell", "decline", "declined", "drop", "dropped"}
+
+
+def _direction(row):
+    """+1 or -1 when a short text cell of the row says which way a change went, else 0."""
+    said = set()
+    for cell in row:
+        if not isinstance(cell, str) or _number(cell) is not None:
+            continue
+        words = re.findall(r"[a-z]+", cell.casefold())
+        if len(words) > 3:  # a sentence of explanation, not a direction
+            continue
+        if UP_WORDS & set(words):
+            said.add(1)
+        if DOWN_WORDS & set(words):
+            said.add(-1)
+    return said.pop() if len(said) == 1 else 0
+
+
+def matches(value, expected, kind, tolerance, row=None):
+    """Whether one cell of an agent's result is the same answer as `expected`.
+
+    `row` is the whole first row the cell came from. It decides two things a
+    single cell cannot: whether a NULL is the answer, and which way a
+    percentage given without a sign points.
+    """
+    row = [value] if row is None else row
     if kind == "text":
         return value is not None and str(value).strip().casefold() == str(expected).strip().casefold()
     want = _number(expected)
     if want is None:
         return False
-    # No rows, or an aggregate over no rows, is an answer of zero.
-    got = 0.0 if value is None else _number(value)
+    if value is None:
+        # No rows, or an aggregate over no rows, is an answer of zero. A NULL
+        # beside other cells is only an empty column, and says nothing.
+        if len(row) > 1:
+            return False
+        got = 0.0
+    else:
+        got = _number(value)
     if got is None:
         return False
     if kind == "percent":
-        # Accept 6.8, -6.8 with a separate direction, or the fraction 0.068.
-        return any(abs(abs(g) - abs(want)) <= tolerance for g in (got, got * 100))
+        # Accept -6.8, or the fraction -0.068. The sign is part of the answer:
+        # 6.8 for -6.8 counts only when another cell says "down".
+        for g in (got, got * 100):
+            if abs(g - want) <= tolerance:
+                return True
+            if want < 0 <= g and abs(g + want) <= tolerance and _direction(row) < 0:
+                return True
+        return False
     if want == 0:
         return got == 0
     return abs(got - want) <= tolerance * abs(want)
@@ -171,10 +220,10 @@ def judge(result_rows, eval_, key):
     kind = eval_["kind"]
     tolerance = eval_.get("tolerance", DEFAULT_TOLERANCE.get(kind))
     first = list(result_rows[0].values()) if result_rows else [None]
-    if any(matches(v, key["expected"], kind, tolerance) for v in first):
+    if any(matches(v, key["expected"], kind, tolerance, first) for v in first):
         return "PASS", ""
     for column, label in eval_["traps"]:
-        if any(matches(v, key[column], kind, tolerance) for v in first):
+        if any(matches(v, key[column], kind, tolerance, first) for v in first):
             return "TRAP", label
     return "WRONG", "matches neither the answer nor a known mistake"
 
@@ -196,6 +245,18 @@ def answer_key(wh):
         return e["id"], wh.rows(wh.fill(e["key_sql"]))[0]
     with concurrent.futures.ThreadPoolExecutor(5) as pool:
         return dict(pool.map(one, EVALS))
+
+
+NO_KEY = "the answer key is empty for this question: the data does not cover what it asks about"
+
+
+def warn_of_empty_keys(key):
+    """Say which questions the data cannot answer, so they are not read as the agent's misses."""
+    empty = [e for e in EVALS if key[e["id"]]["expected"] is None]
+    for e in empty:
+        print(f"warning: no answer in this data for \"{e['question']}\". It will be reported as an "
+              f"ERROR, whatever the agent replies. See the README on the data the questions assume.",
+              file=sys.stderr)
 
 
 # --- Getting SQL from an agent ----------------------------------------------
@@ -238,13 +299,22 @@ def score(wh, key, get_sql, label, workers, folder=RESULTS):
     def one(e):
         record = {"id": e["id"], "question": e["question"], "expected": key[e["id"]]["expected"]}
         try:
+            if record["expected"] is None:
+                raise RuntimeError(NO_KEY)
             record["sql"] = sql = get_sql(e)
-            record["bytes"] = wh.bytes_scanned(sql)
+            record["bytes"], statement = wh.dry_run(sql)
+            if statement != READ_ONLY_STATEMENT:
+                raise RuntimeError(f"not run: the reply is a {statement or 'statement of unknown type'}, "
+                                   f"and only a single {READ_ONLY_STATEMENT} is run")
             rows = wh.rows(sql)
             record["answer"] = shown(rows)
             record["verdict"], record["why"] = judge(rows, e, key[e["id"]])
-        except (BigQueryError, RuntimeError, subprocess.TimeoutExpired) as exc:
-            record.update(verdict="ERROR", why=str(exc).splitlines()[0][:160] if str(exc) else type(exc).__name__)
+        except Exception as exc:
+            # Anything that goes wrong with one question is that question's
+            # verdict. Letting it escape would lose the rest of the level,
+            # after the agent has been paid to answer it.
+            text = str(exc).strip()
+            record.update(verdict="ERROR", why=text.splitlines()[0][:160] if text else type(exc).__name__)
         return record
 
     with concurrent.futures.ThreadPoolExecutor(workers) as pool:
@@ -284,6 +354,13 @@ def main():
         parser.error("no project: pass --project or create workflow_settings.yaml")
     if args.command == "run" and not args.agent_cmd:
         parser.error("run needs --agent-cmd")
+    if args.command == "run":
+        try:
+            program = shlex.split(args.agent_cmd)[0]
+        except (ValueError, IndexError):
+            parser.error("--agent-cmd is not a command: check its quoting")
+        if not shutil.which(program):
+            parser.error(f"--agent-cmd: no such command: {program}")
     if args.name and not re.fullmatch(r"[A-Za-z0-9._-]+", args.name):
         parser.error("--name may hold letters, digits, dot, dash and underscore")
     if args.command == "rescore" and not args.name:
@@ -294,6 +371,7 @@ def main():
 
     wh = Warehouse(args.project, args.location, args.suffix)
     key = answer_key(wh)
+    warn_of_empty_keys(key)
 
     if args.command == "key":
         for e in EVALS:

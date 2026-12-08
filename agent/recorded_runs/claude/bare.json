@@ -26,8 +26,8 @@
     "sql": "SELECT\n  SUM(total_amount - IFNULL(commissionpaid, 0)) AS total_net_revenue\nFROM `your-project.postcard_company_core_demo.fact_sales`\nWHERE LOWER(IFNULL(order_status, '')) NOT IN ('cancelled', 'canceled', 'refunded', 'returned', 'failed');",
     "bytes": 7339648,
     "answer": "3,035,036.3",
-    "verdict": "WRONG",
-    "why": "matches neither the answer nor a known mistake"
+    "verdict": "TRAP",
+    "why": "left out refunded and cancelled orders, but counted the internal QA accounts"
   },
   {
     "id": "top_customer",
@@ -86,8 +86,8 @@
     "sql": "SELECT\n  ROUND(SUM(total_amount), 2) AS revenue_ytd\nFROM `your-project.postcard_company_core_demo.fact_sales`\nWHERE transaction_date BETWEEN DATE '2026-01-01' AND DATE '2026-12-05'\n  AND (\n    order_status IS NULL\n    OR NOT REGEXP_CONTAINS(LOWER(order_status), r'cancel|refund|return|fail')\n  );",
     "bytes": 3759726,
     "answer": "1,578,822.9",
-    "verdict": "WRONG",
-    "why": "matches neither the answer nor a known mistake"
+    "verdict": "TRAP",
+    "why": "used the calendar year; the financial year starts on 1 October"
   },
   {
     "id": "average_price_paid",
