@@ -1,0 +1,11 @@
+config {
+  tags: ["analytics", "schedule_daily"],
+  type: "view",
+  schema: "postcard_company_analytics",
+  description: "One row per sale: a completed order from a real customer. Refunded and cancelled orders and internal test accounts are already excluded, so no further filtering is needed. This is the table for revenue, volumes, customers and anything else about what was sold.",
+  columns: analytics_docs.ORDER_COLUMNS
+}
+
+SELECT * EXCEPT (order_status, is_counted_sale)
+FROM ${ref("postcard_company_analytics", "orders_including_refunds")}
+WHERE is_counted_sale

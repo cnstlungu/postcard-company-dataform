@@ -14,7 +14,8 @@ CREATE OR REPLACE EXTERNAL TABLE ${self()} (
   amount         FLOAT64,
   qty            INT64,
   channel_id     INT64,
-  bought_date    STRING
+  bought_date    STRING,
+  status         STRING
 )
 OPTIONS (
   format = 'PARQUET',

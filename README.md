@@ -35,6 +35,7 @@ This project is the Dataform equivalent of [postcard-company-datamart](https://g
 | `raw` | `postcard_company_raw` | Views that normalize column names and add `loaded_timestamp` |
 | `staging` | `postcard_company_staging` | Cleaned, typed, deduplicated, surrogate-keyed models |
 | `core` | `postcard_company_core` | Dimensions and fact table ready for consumption |
+| `analytics` | `postcard_company_analytics` | The core layer with the business rules applied, for people and agents who ask questions. See [Asking questions of the data](#asking-questions-of-the-data) |
 
 ### Dimensions
 - `dim_channel`
@@ -125,7 +126,7 @@ produces `N_TRANSACTIONS` + 200,000 rows.
 
 #### Generator settings
 
-All four are environment variables, and all have defaults — the generator runs
+All of these are environment variables, and all have defaults — the generator runs
 with none of them set.
 
 | Variable | Default | Effect |
@@ -134,6 +135,8 @@ with none of them set.
 | `N_TRANSACTIONS` | `100000` | Direct sales transactions. The reseller feeds are a fixed 100,000 rows each. |
 | `DATA_WINDOW_MONTHS` | `24` | How far back the sales window reaches from `DATA_END_DATE`. |
 | `DATA_END_DATE` | today | Last day of the sales window, inclusive. Pin it to an ISO date to reproduce an earlier dataset. |
+| `QUIRKS` | `0` | Set to `1` to plant refunds, test accounts and a price increase. See [Planted quirks](#planted-quirks). |
+| `PRICE_CHANGE_DATE` | first of the month about eight months before `DATA_END_DATE` | With `QUIRKS=1`, the day the price increase takes effect. |
 
 ```bash
 # A smaller dataset for a quick run.
@@ -155,6 +158,30 @@ The window also has to stay inside `dim_date`, whose range is declared once in
 `assert_fact_sales_date_key_valid`, so the generator refuses to run and names the
 setting to change. To model a longer history, widen the calendar in both files —
 CI checks that they, and the compiled `dim_date`, agree.
+
+#### Planted quirks
+
+A default run produces a tidy dataset: every order is `completed`, every customer
+is a customer and prices never move. `QUIRKS=1` layers on the things a real team
+knows about its data and the schema does not say. It is meant for demonstrating
+what happens when someone who has only read the schema, such as an AI agent, is
+asked a business question.
+
+```bash
+QUIRKS=1 python generator/generate.py
+```
+
+| Quirk | What is generated | What it does to a naive query |
+|---|---|---|
+| Refunds and cancellations | About 4% of orders are `refunded` and 2% `cancelled`, carried into `fact_sales.order_status`. Reseller 1002 refunds about 15%. | Summing `total_amount` counts money that was returned or never taken. Ranking resellers by gross sales flatters reseller 1002. |
+| Test accounts | 20 internal QA accounts, recognisable only by their `@postcardco.test` email, place 150 direct orders each. They test the bulk checkout, so each order is 20 to 100 cards where a real one is 1 to 6. | Average order value comes out about a fifth too high, and looks entirely plausible. The top customers by revenue are all QA accounts. |
+| Price increase | 40% of products go up by 0.30 to 0.80 on `PRICE_CHANGE_DATE`. The products feed keeps only the current price. | `product_price` in `dim_product` and `fact_sales` is the current price, so `qty * product_price` overstates sales made before the increase. `total_amount` is right. |
+
+Quirks draw from their own random stream. With the same `SEED` and
+`DATA_END_DATE`, the base transactions are the same with and without them: the
+same customers, products, dates and quantities.
+
+`fact_sales` then holds `N_TRANSACTIONS` + 203,000 rows.
 
 To check the generator after changing it:
 
@@ -225,6 +252,145 @@ Full refresh: true
 
 Note: `dim_product` is implemented as an operations-based SCD2 table, so a full refresh does not automatically reset its history. Drop and recreate it intentionally if you need a clean product dimension rebuild.
 
+#### After a change that adds a column
+
+An incremental run merges into the columns the table already has. A column
+added to an incremental model is left out without an error, and the first model
+downstream that selects it fails with `Unrecognized name`. Run one full refresh
+after pulling such a change:
+
+```bash
+dataform run --full-refresh
+```
+
+`order_status` is such a column. Datasets built before it existed need this
+once, after regenerating and uploading the Parquet files so that the feeds
+carry a status: `staging_transactions_main`, `staging_reseller_type1_sales`,
+`staging_reseller_type2_sales` and `fact_sales` are all incremental. Nothing is
+lost by it, since every run reloads the feeds in full.
+
+---
+
+## Asking questions of the data
+
+The core layer records what happened. It does not say what the business means
+by a sale, a customer or a year, and a query written from the schema alone gets
+those wrong while running perfectly. `QUIRKS=1` on the generator makes the gap
+visible; the `analytics` layer closes it.
+
+### The analytics layer
+
+| Table | What it is |
+|---|---|
+| `sales` | One row per sale: completed orders from real customers. Refunds, cancellations and test accounts are already gone. |
+| `orders_including_refunds` | Every order with its status, for questions about refunds. Partitioned by month of `order_date`. |
+| `customers` | One row per person with at least one sale. |
+| `products` | The catalogue, with the city on each card under its English name. |
+| `calendar` | Days with fiscal year and quarter, and whether the month's data is complete. |
+
+The rules it applies live in [`includes/house_rules.js`](includes/house_rules.js):
+which accounts are tests, and when the financial year starts. Every column has a
+description, kept in [`includes/analytics_docs.js`](includes/analytics_docs.js),
+and columns are named for what they mean: `buyer_country` and
+`postcard_country` in place of one `geography_key`, `unit_price_paid` and
+`current_list_price` in place of one `product_price`.
+
+`assert_analytics_sales_reconcile` checks the layer against `fact_sales` on
+every run.
+
+To let an agent query this layer and nothing else, grant its service account
+access to the `postcard_company_analytics` dataset only, and authorise that
+dataset's views on `postcard_company_core`.
+
+### Scoring an agent
+
+[`agent/`](agent/) holds what an agent needs beyond the schema, and a way to
+check whether it helped:
+
+| File | Purpose |
+|---|---|
+| `agent/instructions.md` | What the data cannot say for itself: what the words mean, how periods are compared, what to state in an answer. |
+| `agent/evals.py` | Business questions, each with the query that computes the right answer and the wrong answers a schema-only reading arrives at. |
+| `agent/score.py` | Runs an agent's SQL in BigQuery and compares the result with the answer key. |
+
+```bash
+# The answer to each question, and each known wrong answer
+python agent/score.py key
+
+# Score the reference queries: a schema-only reading of core, then the analytics layer
+python agent/score.py reference
+
+# Score a live agent at three levels of preparation
+python agent/score.py run --agent-cmd 'your-agent-command'
+```
+
+An agent is any command that reads a prompt on stdin and prints a reply
+containing one SQL query. `run` asks each question three times: with every layer
+of the warehouse visible, with only the analytics layer, and with the analytics
+layer plus `agent/instructions.md`. A wrong answer is reported as the mistake it
+matches, for example "counted the direct-sales feed only". Queries, answers and
+bytes scanned are saved under `agent/results/`. Add `--name codex` (or any
+label) to keep each agent's run in its own folder, `agent/results/codex/`.
+`python agent/score.py rescore --name codex` judges a saved run again, by
+running its saved queries without asking the agent.
+
+Each question is a separate call to the agent command, made from an empty
+directory. For a fair comparison, give the command no tools and no saved
+context, and name the model in it.
+
+The scorer runs the agent's SQL under your own `bq` credentials. It runs a
+reply only when BigQuery classifies it as a single `SELECT`, and with a cap on
+bytes billed; anything else, such as a `DROP` or a script, is recorded as an
+error and not run.
+
+The scorer needs the `bq` CLI and no Python packages. Add `--suffix demo` when
+the datasets were built with `dataform run --schema-suffix demo`. The questions
+assume data generated with `QUIRKS=1` and a `DATA_END_DATE` of today, since
+several of them are about the current month. One asks about 2025 and assumes
+the price increase came after it, which holds for a `DATA_END_DATE` from
+September 2026 to December 2027 with the default `PRICE_CHANGE_DATE`. When the
+data has no answer to a question, the scorer says so and reports that question
+as an error instead of a miss.
+
+For "up or down, and by what percent", the direction is part of the answer: a
+percentage with the wrong sign is wrong, and one without a sign counts only
+when another column says `up` or `down`.
+
+### Trying it end to end
+
+```bash
+# 1. Data with the planted quirks, ending today
+QUIRKS=1 python generator/generate.py
+
+# 2. Upload it and build every layer into datasets suffixed _demo
+gsutil -m cp generator/output/*.parquet gs://your-bucket-here/parquet/
+dataform run --schema-suffix demo
+
+# 3. The answer key, then the two reference readings
+python agent/score.py key --suffix demo
+python agent/score.py reference --suffix demo
+
+# 4. Your own agent, at all three levels
+python agent/score.py run --suffix demo --agent-cmd 'your-agent-command' --name my-agent
+```
+
+### Why an answer is wrong
+
+[`agent/wrong_answers_explained.sql`](agent/wrong_answers_explained.sql) takes
+five of the questions and shows, for each, the query a schema-only reading
+arrives at, a query that reveals what it missed, and the same question asked of
+the analytics layer. It ends with three ways to total one month of sales that
+return the same number and scan very different amounts of data.
+
+### Recorded runs
+
+[`agent/recorded_runs/`](agent/recorded_runs/) holds the queries and verdicts
+from two agents, Codex and Claude, run on 5 December 2026. With every layer
+visible and no notes, each answered 1 of the 11 questions correctly. With only
+the analytics layer, they answered 10 and 11. These are the runs shown in the
+talk “Perfect SQL, Wrong Answers”. The folder's README says how they were made
+and what to know before relying on them.
+
 ---
 
 ## Local development
@@ -246,7 +412,9 @@ dataform test      # runs unit tests against BigQuery using mock input data — 
 ├── .env.example                # Environment variable reference
 ├── includes/
 │   ├── calendar.js             # The calendar range dim_date materialises
-│   └── helpers.js              # Surrogate key utility
+│   ├── helpers.js              # Surrogate key utility
+│   ├── house_rules.js          # Business rules: test accounts, fiscal year
+│   └── analytics_docs.js       # Column descriptions for the analytics layer
 ├── definitions/
 │   ├── sources/                # External tables over GCS Parquet (raw_input layer)
 │   ├── raw/                    # Normalizing views (raw layer)
@@ -255,8 +423,15 @@ dataform test      # runs unit tests against BigQuery using mock input data — 
 │   ├── core/
 │   │   ├── dim/                # Dimension tables (core layer)
 │   │   └── fact/               # Fact table (core layer)
+│   ├── analytics/              # Business rules applied, for questions (analytics layer)
 │   ├── assertions/             # Data quality assertions
 │   └── tests/                  # Unit tests
+├── agent/
+│   ├── instructions.md         # Context for an agent querying the analytics layer
+│   ├── evals.py                # Questions with known answers
+│   ├── score.py                # Scores an agent's SQL against them
+│   ├── wrong_answers_explained.sql  # Why the schema-only queries are wrong
+│   └── recorded_runs/          # Saved queries and verdicts from two agents
 └── generator/
     ├── generate.py             # Fake data generator (Faker + PyArrow)
     ├── checks.py               # Regression checks for the generated data

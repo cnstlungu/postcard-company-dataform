@@ -11,3 +11,5 @@ local_configure.sh
 .venv/
 venv/
 .DS_Store
+agent/results/
+__pycache__/

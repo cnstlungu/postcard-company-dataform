@@ -13,5 +13,6 @@ SELECT
   CAST(qty AS INT64) AS qty,
   channel_id,
   bought_date,
+  status,
   CURRENT_TIMESTAMP() AS loaded_timestamp
 FROM ${ref("postcard_company_raw_input", "main")}

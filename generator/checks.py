@@ -29,6 +29,13 @@ FEEDS = {
     "resellers_type2.parquet": "date",
 }
 
+# ...and the order status too.
+STATUS_COLUMNS = {
+    "main.parquet": "status",
+    "resellers_type1.parquet": "Order Status",
+    "resellers_type2.parquet": "status",
+}
+
 # The reseller feeds are a fixed 100,000 rows each and dominate the runtime, so
 # the direct feed is nearly free. Keep it large enough that the final-day check
 # below cannot pass or fail on a coin flip: over a two-year window, 20,000 rows
@@ -55,7 +62,10 @@ def check(name):
 
 def run_generator(outdir, **env_overrides):
     """Run generate.py into `outdir`; return the CompletedProcess."""
-    env = {**os.environ, "INPUT_FILES_PATH": str(outdir), "N_TRANSACTIONS": N_TRANSACTIONS}
+    # The quirks are switched on by a check that asks for them, never by the
+    # shell the checks are run from: .env.example invites `export QUIRKS=1`.
+    inherited = {k: v for k, v in os.environ.items() if k not in ("QUIRKS", "PRICE_CHANGE_DATE")}
+    env = {**inherited, "INPUT_FILES_PATH": str(outdir), "N_TRANSACTIONS": N_TRANSACTIONS}
     env.update({k: str(v) for k, v in env_overrides.items()})
     return subprocess.run(
         [sys.executable, str(GENERATE)],
@@ -149,6 +159,50 @@ with tempfile.TemporaryDirectory() as tmp:
             on_last_day = sum(1 for v in values if v == end)
             assert on_last_day > 0, f"{filename} has no sales on {end}, the final day of the window"
             print(f"      {filename:26} {on_last_day:>5} rows dated {end}")
+
+    # The quirks are opt-in. A default run has to stay the clean dataset the
+    # README describes.
+    @check("without QUIRKS every order is completed and no test account exists")
+    def _():
+        for filename, column in STATUS_COLUMNS.items():
+            statuses = {str(v).lower() for v in pq.read_table(tmp / "repro_1" / filename).column(column).to_pylist()}
+            assert statuses == {"completed"}, f"{filename} has statuses {statuses} without QUIRKS"
+        emails = pq.read_table(tmp / "repro_1" / "customers.parquet").column("email").to_pylist()
+        assert not any(e.endswith("@postcardco.test") for e in emails), "test accounts in a default run"
+
+    # Quirks draw from their own random stream, so that switching them on adds
+    # to the base dataset instead of reshuffling it.
+    @check("QUIRKS layers on top of the base dataset without redrawing it")
+    def _():
+        assert run_generator(tmp / "quirks", SEED=42, DATA_END_DATE="2026-09-14", QUIRKS=1).returncode == 0
+        base = pq.read_table(tmp / "repro_1" / "main.parquet").to_pydict()
+        quirky = pq.read_table(tmp / "quirks" / "main.parquet").to_pydict()
+        n = len(base["transaction_id"])
+        for column in ("transaction_id", "customer_id", "product_id", "qty", "bought_date"):
+            assert quirky[column][:n] == base[column], f"QUIRKS changed {column} of the base transactions"
+
+    @check("QUIRKS plants test accounts, refunds and a price increase")
+    def _():
+        customers = pq.read_table(tmp / "quirks" / "customers.parquet").to_pydict()
+        test_ids = {i for i, e in zip(customers["customer_id"], customers["email"]) if e.endswith("@postcardco.test")}
+        assert len(test_ids) == 20, f"expected 20 test accounts, found {len(test_ids)}"
+
+        main = pq.read_table(tmp / "quirks" / "main.parquet").to_pydict()
+        test_orders = sum(1 for c in main["customer_id"] if c in test_ids)
+        assert test_orders == 20 * 150, f"expected 3000 test orders, found {test_orders}"
+
+        for filename, column in STATUS_COLUMNS.items():
+            statuses = {str(v).lower() for v in pq.read_table(tmp / "quirks" / filename).column(column).to_pylist()}
+            assert statuses == {"completed", "refunded", "cancelled"}, f"{filename} has statuses {statuses}"
+
+        # A repriced product sells at two unit prices; the products feed keeps one.
+        unit_prices = {}
+        for product, amount, qty in zip(main["product_id"], main["amount"], main["qty"]):
+            unit_prices.setdefault(product, set()).add(round(amount / qty, 2))
+        repriced = sum(1 for prices in unit_prices.values() if len(prices) == 2)
+        assert repriced > 0, "no product sold at two prices; the price increase did not reach the sales"
+        assert max(len(p) for p in unit_prices.values()) == 2, "a product sold at more than two prices"
+        print(f"      {len(test_ids)} test accounts, {test_orders} test orders, {repriced} repriced products")
 
 if failures:
     print(f"\n{len(failures)} check(s) failed: {', '.join(failures)}")

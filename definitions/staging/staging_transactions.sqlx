@@ -19,6 +19,7 @@ SELECT
   commissionpaid,
   commissionpct,
   bought_date   AS transaction_date,
+  order_status,
   loaded_timestamp
 FROM ${ref("postcard_company_staging", "staging_transactions_main")}
 
@@ -38,6 +39,7 @@ SELECT
   commissionpaid,
   commissionpct,
   created_date  AS transaction_date,
+  order_status,
   loaded_timestamp
 FROM ${ref("postcard_company_staging", "staging_reseller_type1_sales")}
 
@@ -57,6 +59,7 @@ SELECT
   commissionpaid,
   commissionpct,
   created_date  AS transaction_date,
+  order_status,
   loaded_timestamp
 FROM ${ref("postcard_company_staging", "staging_reseller_type2_sales")}
 QUALIFY ROW_NUMBER() OVER (PARTITION BY transaction_id ORDER BY transaction_date DESC) = 1

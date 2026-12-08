@@ -19,6 +19,7 @@ WITH trans_main AS (
     qty,
     channel_id,
     CAST(bought_date AS DATE)  AS bought_date,
+    LOWER(status)              AS order_status,
     loaded_timestamp
   FROM ${ref("postcard_company_raw", "raw_transactions")}
   ${when(incremental(), `WHERE loaded_timestamp > (SELECT MAX(loaded_timestamp) FROM ${self()})`)}
@@ -38,6 +39,7 @@ SELECT
   CAST(NULL AS NUMERIC)                                    AS commissionpaid,
   CAST(NULL AS NUMERIC)                                    AS commissionpct,
   t.bought_date,
+  t.order_status,
   t.loaded_timestamp
 FROM trans_main t
 LEFT JOIN ${ref("postcard_company_core", "dim_product")}     p  ON t.product_id  = p.original_product_id AND p.is_current = TRUE

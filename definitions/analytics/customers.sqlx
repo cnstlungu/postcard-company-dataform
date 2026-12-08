@@ -1,0 +1,42 @@
+config {
+  tags: ["analytics", "schedule_daily"],
+  type: "table",
+  schema: "postcard_company_analytics",
+  description: "One row per customer: a person who has at least one sale. People who registered and never bought, and internal test accounts, are not customers and are not here. Counting the rows of this table answers 'how many customers do we have'.",
+  columns: analytics_docs.CUSTOMER_COLUMNS
+}
+
+WITH people AS (
+  SELECT
+    TO_HEX(MD5(LOWER(customer_email)))  AS customer_id,
+    LOWER(customer_email)               AS email,
+    ANY_VALUE(customer_first_name)      AS first_name,
+    ANY_VALUE(customer_last_name)       AS last_name
+  FROM ${ref("postcard_company_core", "dim_customer")}
+  GROUP BY customer_id, email
+),
+
+bought AS (
+  SELECT
+    customer_id,
+    MIN(order_date)               AS first_order_date,
+    MAX(order_date)               AS last_order_date,
+    COUNT(*)                      AS sales_count,
+    ROUND(SUM(gross_revenue), 2)  AS lifetime_gross_revenue,
+    ROUND(SUM(net_revenue), 2)    AS lifetime_net_revenue
+  FROM ${ref("postcard_company_analytics", "sales")}
+  GROUP BY customer_id
+)
+
+SELECT
+  p.customer_id,
+  p.email,
+  p.first_name,
+  p.last_name,
+  b.first_order_date,
+  b.last_order_date,
+  b.sales_count,
+  b.lifetime_gross_revenue,
+  b.lifetime_net_revenue
+FROM people p
+JOIN bought b USING (customer_id)

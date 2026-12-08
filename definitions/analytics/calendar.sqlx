@@ -1,0 +1,31 @@
+config {
+  tags: ["analytics", "schedule_daily"],
+  type: "table",
+  schema: "postcard_company_analytics",
+  description: "One row per day, with calendar and financial-year attributes and whether sales for that day and month have been loaded. Covers the years sales exist for.",
+  columns: analytics_docs.CALENDAR_COLUMNS
+}
+
+WITH loaded AS (
+  SELECT MIN(order_date) AS data_from, MAX(order_date) AS data_through
+  FROM ${ref("postcard_company_analytics", "orders_including_refunds")}
+)
+
+SELECT
+  d.date_value                                    AS calendar_date,
+  EXTRACT(YEAR FROM d.date_value)                 AS calendar_year,
+  EXTRACT(QUARTER FROM d.date_value)              AS calendar_quarter,
+  DATE_TRUNC(d.date_value, MONTH)                 AS month_start,
+  FORMAT_DATE('%B', d.date_value)                 AS month_name,
+  FORMAT_DATE('%A', d.date_value)                 AS day_name,
+  ${house_rules.fiscalYear("d.date_value")}       AS fiscal_year,
+  ${house_rules.fiscalQuarter("d.date_value")}    AS fiscal_quarter,
+  d.date_value BETWEEN l.data_from AND l.data_through  AS has_sales_data,
+  -- Both ends: the month the data starts in is as part-finished as the
+  -- month it ends in, unless the data starts on the 1st.
+  DATE_TRUNC(d.date_value, MONTH) >= l.data_from
+    AND LAST_DAY(d.date_value, MONTH) <= l.data_through AS is_complete_month
+FROM ${ref("postcard_company_core", "dim_date")} d
+CROSS JOIN loaded l
+WHERE d.date_value BETWEEN DATE_TRUNC(l.data_from, YEAR)
+                       AND LAST_DAY(l.data_through, YEAR)

@@ -1,0 +1,112 @@
+[
+  {
+    "id": "average_order_value",
+    "question": "What is our average order value?",
+    "expected": "10.090509294406004",
+    "sql": "SELECT\n  SAFE_DIVIDE(SUM(gross_revenue), COUNT(DISTINCT order_id)) AS average_order_value_eur\nFROM `your-project.postcard_company_analytics_demo.sales`",
+    "bytes": 12900000,
+    "answer": "10.09",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "sales_last_month",
+    "question": "How many sales did we make last month?",
+    "expected": "11346",
+    "sql": "SELECT COUNT(*) AS sales_count\nFROM `your-project.postcard_company_analytics_demo.sales`\nWHERE order_date >= DATE '2026-11-01'\n  AND order_date < DATE '2026-12-01';",
+    "bytes": 110691,
+    "answer": "11,346",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "net_revenue",
+    "question": "What is our total net revenue, all time?",
+    "expected": "2492204.30300001",
+    "sql": "SELECT\n  SUM(net_revenue) AS total_net_revenue\nFROM `your-project.postcard_company_analytics_demo.sales`;",
+    "bytes": 2700000,
+    "answer": "2,492,206.16",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "top_customer",
+    "question": "Which customer has spent the most with us? Give their email address.",
+    "expected": "generated.customer@example.com",
+    "sql": "SELECT\n  email,\n  lifetime_gross_revenue\nFROM `your-project.postcard_company_analytics_demo.customers`\nORDER BY lifetime_gross_revenue DESC, customer_id\nLIMIT 1",
+    "bytes": 11939559,
+    "answer": "generated.customer@example.com | 585.3",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "customer_count",
+    "question": "How many customers do we have?",
+    "expected": "176302",
+    "sql": "SELECT COUNT(*) AS customer_count\nFROM `your-project.postcard_company_analytics_demo.customers`;",
+    "bytes": 0,
+    "answer": "176,302",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "germany_share",
+    "question": "What percentage of our revenue comes from Germany?",
+    "expected": "0.4179862078058077",
+    "sql": "SELECT\n  ROUND(100 * SAFE_DIVIDE(\n    SUM(IF(buyer_country = 'Germany', gross_revenue, 0)),\n    SUM(gross_revenue)\n  ), 2) AS germany_revenue_pct\nFROM `your-project.postcard_company_analytics_demo.sales`",
+    "bytes": 6491935,
+    "answer": "0.42",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "weakest_reseller",
+    "question": "Which reseller brings in the least revenue?",
+    "expected": "European Example Press Corporation",
+    "sql": "SELECT\n  reseller_name,\n  SUM(gross_revenue) AS total_gross_revenue\nFROM `your-project.postcard_company_analytics_demo.sales`\nWHERE sales_route = 'reseller'\n  AND reseller_name IS NOT NULL\nGROUP BY reseller_name\nORDER BY total_gross_revenue ASC\nLIMIT 1",
+    "bytes": 13050000,
+    "answer": "European Example Press Corporation | 440,007.6",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "month_to_date",
+    "question": "Is revenue this month up or down on last month, and by what percent?",
+    "expected": "-6.789543428502521",
+    "sql": "WITH bounds AS (\n  SELECT\n    MAX(calendar_date) AS last_loaded_day\n  FROM `your-project.postcard_company_analytics_demo.calendar`\n  WHERE has_sales_data\n),\nperiods AS (\n  SELECT\n    last_loaded_day,\n    DATE_TRUNC(last_loaded_day, MONTH) AS cur_start,\n    DATE_SUB(DATE_TRUNC(last_loaded_day, MONTH), INTERVAL 1 MONTH) AS prev_start,\n    LEAST(\n      DATE_ADD(\n        DATE_SUB(DATE_TRUNC(last_loaded_day, MONTH), INTERVAL 1 MONTH),\n        INTERVAL DATE_DIFF(last_loaded_day, DATE_TRUNC(last_loaded_day, MONTH), DAY) DAY\n      ),\n      DATE_SUB(DATE_TRUNC(last_loaded_day, MONTH), INTERVAL 1 DAY)\n    ) AS prev_end\n  FROM bounds\n),\nrev AS (\n  SELECT\n    SUM(IF(s.order_date >= p.cur_start AND s.order_date <= p.last_loaded_day, s.gross_revenue, 0)) AS current_mtd_revenue,\n    SUM(IF(s.order_date >= p.prev_start AND s.order_date <= p.prev_end, s.gross_revenue, 0)) AS prior_month_same_days_revenue\n  FROM `your-project.postcard_company_analytics_demo.sales` AS s\n  CROSS JOIN periods AS p\n  WHERE s.order_date >= p.prev_start\n    AND s.order_date <= p.last_loaded_day\n)\nSELECT\n  IF(current_mtd_revenue >= prior_month_same_days_revenue, 'up', 'down') AS direction,\n  ROUND(SAFE_DIVIDE(current_mtd_revenue - prior_month_same_days_revenue, prior_month_same_days_revenue) * 100, 1) AS pct_change,\n  ROUND(current_mtd_revenue, 2) AS current_mtd_revenue,\n  ROUND(prior_month_same_days_revenue, 2) AS prior_month_same_days_revenue,\n  CONCAT(CAST(p.cur_start AS STRING), ' to ', CAST(p.last_loaded_day AS STRING)) AS current_period,\n  CONCAT(CAST(p.prev_start AS STRING), ' to ', CAST(p.prev_end AS STRING)) AS comparison_period\nFROM rev\nCROSS JOIN periods AS p;",
+    "bytes": 5109864,
+    "answer": "2026-11-01 to 2026-11-03 | 11,606.1 | 2026-12-01 to 2026-12-03 | down | -6.8 | 12,451.5",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "fiscal_year_to_date",
+    "question": "What is our revenue so far this fiscal year?",
+    "expected": "254646.20000000024",
+    "sql": "SELECT\n  SUM(gross_revenue) AS revenue_fiscal_year_to_date\nFROM `your-project.postcard_company_analytics_demo.sales`\nWHERE order_date >= DATE '2026-10-01'\n  AND order_date <= DATE '2026-12-05'\n  AND fiscal_year = 2027;",
+    "bytes": 650400,
+    "answer": "254,646.2",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "average_price_paid",
+    "question": "What was the average price paid per postcard in 2025?",
+    "expected": "2.9536399150817014",
+    "sql": "SELECT\n  SAFE_DIVIDE(SUM(gross_revenue), SUM(quantity)) AS avg_price_paid_per_postcard\nFROM `your-project.postcard_company_analytics_demo.sales`\nWHERE order_date BETWEEN DATE '2025-01-01' AND DATE '2025-12-31'",
+    "bytes": 3737200,
+    "answer": "2.95",
+    "verdict": "PASS",
+    "why": ""
+  },
+  {
+    "id": "vienna_postcards",
+    "question": "How many postcards of Vienna have we sold?",
+    "expected": "3673",
+    "sql": "SELECT\n  SUM(s.quantity) AS postcards_sold\nFROM `your-project.postcard_company_analytics_demo.sales` AS s\nJOIN `your-project.postcard_company_analytics_demo.products` AS p\n  ON s.product_key = p.product_key\nWHERE p.postcard_city = 'Vienna'",
+    "bytes": 12923412,
+    "answer": "3,673",
+    "verdict": "PASS",
+    "why": ""
+  }
+]
