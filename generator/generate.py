@@ -122,11 +122,7 @@ RESELLERS_TRANSACTIONS = [
 {'reseller_id' : 1004, 'reseller_name': 'Mediterranean Postcard Press Association','commission_pct': 0.16}
 ]
 
-def get_channel_distribution(channel):
-    if channel == 'direct':
-        return [*2*('in-store',), *2*('web',), *3*('mobile app',) ]
-    elif channel == 'reseller':
-        return [*1*('in-store',), *3*('web',), *3*('mobile app',) ]
+RESELLER_CHANNEL_DISTRIBUTION = ['in-store', *3 * ('web',), *3 * ('mobile app',)]
 
 def random_date(start=DATA_START, end=DATA_END):
     """Pick a random calendar date between `start` and `end`, both included.
@@ -189,7 +185,7 @@ def generate_main(n=100000):
 
         transaction = {
         	       'transaction_id': next(transaction_id_counter),
-        	       'customer_id': randrange(1,100000),
+        	       'customer_id': randrange(0, 100000),
                        'product_id': product['product_id'],
                        'amount': price_on(product, bought) * qty,
                        'qty': qty,
@@ -292,7 +288,7 @@ def generate_type1_reseller_data(n=50000):
                         'Product name': product['name'],
                         'Quantity':  qty,
                         'Total amount': qty * price_on(product, bought),
-                        'Sales Channel': choice(get_channel_distribution('reseller')),
+                        'Sales Channel': choice(RESELLER_CHANNEL_DISTRIBUTION),
                         'Customer First Name': first_name,
                         'Customer Last Name': last_name,
                         'Customer Email': f'{first_name}.{last_name}@{fake.free_email_domain()}',
@@ -333,7 +329,7 @@ def generate_type2_reseller_data(n = 50000 ):
                         'productName': product['name'],
                         'qty' : qty,
                         'totalAmount': qty * price_on(product, bought) * 1.0,
-                        'salesChannel': choice(get_channel_distribution('reseller')),
+                        'salesChannel': choice(RESELLER_CHANNEL_DISTRIBUTION),
                         'customer': {
                             'firstname': first_name, 
                             'lastname': last_name, 
@@ -353,13 +349,6 @@ def generate_type2_reseller_data(n = 50000 ):
             export.append(transaction)
 
     generate_parquet_file('resellers_type2', export)
-
-def cleanup(directory, ext):
-    import os
-    filelist = [ f for f in os.listdir(directory) if f.endswith(ext) ]
-    for f in filelist:
-        os.remove(os.path.join(directory, f))
-
 
 OUTPUT_DIR = os.environ.get('INPUT_FILES_PATH', os.path.join(os.path.dirname(__file__), 'output'))
 os.makedirs(OUTPUT_DIR, exist_ok=True)

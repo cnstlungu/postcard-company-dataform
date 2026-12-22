@@ -26,8 +26,7 @@ input "postcard_company_raw", "raw_reseller_type1_sales" {
     'Berlin'  AS customer_city,
     'Germany' AS customer_country,
     'BE10'    AS customer_postal_code,
-    10        AS reseller_id,
-    TIMESTAMP '2024-01-01' AS loaded_timestamp
+    10        AS reseller_id
 }
 
 input "postcard_company_raw", "raw_reseller_type2_sales" {
@@ -40,8 +39,7 @@ input "postcard_company_raw", "raw_reseller_type2_sales" {
     'Paris'   AS customer_city,
     'France'  AS customer_country,
     'FR75'    AS customer_postal_code,
-    20        AS reseller_id,
-    TIMESTAMP '2024-01-01' AS loaded_timestamp
+    20        AS reseller_id
 }
 
 input "postcard_company_core", "dim_sales_agent" {
