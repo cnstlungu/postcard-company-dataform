@@ -24,7 +24,7 @@ WITH trans_reseller AS (
     LOWER(order_status)               AS order_status,
     loaded_timestamp
   FROM ${ref("postcard_company_raw", "raw_reseller_type1_sales")}
-  ${when(incremental(), `WHERE loaded_timestamp > (SELECT COALESCE(MAX(loaded_timestamp), TIMESTAMP '1900-01-01') FROM ${self()})`)}
+  ${when(incremental(), `WHERE loaded_timestamp >= (SELECT COALESCE(MAX(loaded_timestamp), TIMESTAMP '1900-01-01') FROM ${self()})`)}
   QUALIFY ROW_NUMBER() OVER (PARTITION BY reseller_id, transaction_id ORDER BY loaded_timestamp DESC) = 1
 )
 

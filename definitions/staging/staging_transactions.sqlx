@@ -82,4 +82,4 @@ SELECT
   order_status,
   loaded_timestamp
 FROM all_transactions
-QUALIFY ROW_NUMBER() OVER (PARTITION BY transaction_id ORDER BY transaction_date DESC, loaded_timestamp DESC) = 1
+QUALIFY ROW_NUMBER() OVER (PARTITION BY reseller_id, transaction_id ORDER BY transaction_date DESC, loaded_timestamp DESC) = 1

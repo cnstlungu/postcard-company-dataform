@@ -22,7 +22,7 @@ WITH trans_main AS (
     LOWER(status)              AS order_status,
     loaded_timestamp
   FROM ${ref("postcard_company_raw", "raw_transactions")}
-  ${when(incremental(), `WHERE loaded_timestamp > (SELECT COALESCE(MAX(loaded_timestamp), TIMESTAMP '1900-01-01') FROM ${self()})`)}
+  ${when(incremental(), `WHERE loaded_timestamp >= (SELECT COALESCE(MAX(loaded_timestamp), TIMESTAMP '1900-01-01') FROM ${self()})`)}
 )
 
 SELECT
