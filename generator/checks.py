@@ -73,6 +73,15 @@ def run_generator(outdir, **env_overrides):
     )
 
 
+def generate_into(outdir, **env_overrides):
+    """Run the generator and insist it succeeded, reporting why if it did not."""
+    result = run_generator(outdir, **env_overrides)
+    assert result.returncode == 0, (
+        f"generator failed ({env_overrides}, rc={result.returncode}):\n"
+        f"stderr:\n{result.stderr}\nstdout:\n{result.stdout}"
+    )
+
+
 def sales_dates(outdir, filename):
     """Every transaction date in one feed, as ISO strings."""
     column = FEEDS[filename]
@@ -123,7 +132,7 @@ with tempfile.TemporaryDirectory() as tmp:
     def _():
         first, second = tmp / "repro_1", tmp / "repro_2"
         for out in (first, second):
-            assert run_generator(out, SEED=42, DATA_END_DATE="2026-09-14").returncode == 0
+            generate_into(out, SEED=42, DATA_END_DATE="2026-09-14")
         for filename in FEEDS:
             assert (first / filename).read_bytes() == (second / filename).read_bytes(), \
                 f"{filename} differs between two identically configured runs"
@@ -131,7 +140,7 @@ with tempfile.TemporaryDirectory() as tmp:
     @check("a different DATA_END_DATE produces a different dataset")
     def _():
         other = tmp / "other_day"
-        assert run_generator(other, SEED=42, DATA_END_DATE="2026-09-15").returncode == 0
+        generate_into(other, SEED=42, DATA_END_DATE="2026-09-15")
         assert (other / "main.parquet").read_bytes() != (tmp / "repro_1" / "main.parquet").read_bytes(), \
             "DATA_END_DATE had no effect on the generated data"
 
@@ -174,7 +183,7 @@ with tempfile.TemporaryDirectory() as tmp:
     # to the base dataset instead of reshuffling it.
     @check("QUIRKS layers on top of the base dataset without redrawing it")
     def _():
-        assert run_generator(tmp / "quirks", SEED=42, DATA_END_DATE="2026-09-14", QUIRKS=1).returncode == 0
+        generate_into(tmp / "quirks", SEED=42, DATA_END_DATE="2026-09-14", QUIRKS=1)
         base = pq.read_table(tmp / "repro_1" / "main.parquet").to_pydict()
         quirky = pq.read_table(tmp / "quirks" / "main.parquet").to_pydict()
         n = len(base["transaction_id"])

@@ -3,7 +3,13 @@ config {
   type: "table",
   schema: "postcard_company_core",
   description: "Channel dimension — sales channels (in-store, web, mobile app)",
-  uniqueKey: ["channel_key"]
+  assertions: {
+    uniqueKey: ["channel_key"],
+    nonNull: ["channel_key", "channel_name"],
+    rowConditions: [
+      "channel_name IN ('in-store', 'web', 'mobile app')"
+    ]
+  }
 }
 
 SELECT

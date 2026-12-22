@@ -12,7 +12,7 @@ This project is the Dataform equivalent of [postcard-company-datamart](https://g
 
 ## What it demonstrates
 
-- **Clear separation of concerns** across four layers: source ingestion (`raw_input`) is kept strictly separate from normalization (`raw`), business logic (`staging`), and consumption (`core`)
+- **Clear separation of concerns** across five layers: source ingestion (`raw_input`) is kept strictly separate from normalization (`raw`), business logic (`staging`), warehouse modelling (`core`), and business-rule consumption (`analytics`)
 - **GCS external tables defined in SQL** — source ingestion is part of the Dataform DAG, not a separate pipeline step. Includes both explicit schema and auto-detect patterns, with an explanation of when each applies
 - **Multi-source customer unification** — direct customers and two reseller types with different column schemas are merged and deduplicated into a single `dim_customer`, with surrogate keys derived from the appropriate source identifiers
 - **Incremental models done right** — `uniqueKey`, watermark-based filtering, `QUALIFY ROW_NUMBER()` deduplication to handle late-arriving duplicates, BigQuery partitioning and clustering
@@ -229,10 +229,10 @@ Full refresh: false
 The `schedule_daily` tag is applied across the build definitions so the daily workflow can be selected directly by tag. Dataform still respects the DAG order, so the scheduled run builds the warehouse layers:
 
 ```text
-sources -> raw -> staging -> core
+sources -> raw -> staging -> core -> analytics
 ```
 
-Assertions keep only the `assertions` tag. If you want a separate validation workflow after the daily build, schedule or trigger:
+Standalone assertions in `definitions/assertions/` keep the `assertions` tag, while built-in dimension uniqueness, non-null, and row-condition assertions declared in `core/dim/` run alongside the tables they guard. If you want a separate validation workflow for the standalone assertions after the daily build, schedule or trigger:
 
 ```text
 Tag: assertions
@@ -408,7 +408,7 @@ dataform test      # runs unit tests against BigQuery using mock input data — 
 
 ```
 .
-├── workflow_settings.yaml      # Project config: GCP project, location, vars
+├── workflow_settings.yaml.example  # Project config template: GCP project, location, vars
 ├── .env.example                # Environment variable reference
 ├── includes/
 │   ├── calendar.js             # The calendar range dim_date materialises
@@ -424,7 +424,7 @@ dataform test      # runs unit tests against BigQuery using mock input data — 
 │   │   ├── dim/                # Dimension tables (core layer)
 │   │   └── fact/               # Fact table (core layer)
 │   ├── analytics/              # Business rules applied, for questions (analytics layer)
-│   ├── assertions/             # Data quality assertions
+│   ├── assertions/             # Custom data quality assertions (built-in dim assertions live in core/dim/)
 │   └── tests/                  # Unit tests
 ├── agent/
 │   ├── instructions.md         # Context for an agent querying the analytics layer

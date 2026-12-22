@@ -3,7 +3,10 @@ config {
   type: "table",
   schema: "postcard_company_core",
   description: "Geography dimension — 100 European cities with country and region",
-  uniqueKey: ["geography_key"]
+  assertions: {
+    uniqueKey: ["geography_key"],
+    nonNull: ["geography_key"]
+  }
 }
 
 SELECT

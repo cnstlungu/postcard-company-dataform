@@ -3,7 +3,10 @@ config {
   type: "table",
   schema: "postcard_company_core",
   description: "Sales agent dimension — resellers plus a synthetic 'Direct Sales' row (key = 0)",
-  uniqueKey: ["sales_agent_key"]
+  assertions: {
+    uniqueKey: ["sales_agent_key"],
+    nonNull: ["sales_agent_key"]
+  }
 }
 
 SELECT
