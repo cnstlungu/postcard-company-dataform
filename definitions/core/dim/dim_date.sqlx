@@ -22,14 +22,14 @@ SELECT
   MOD(CAST(EXTRACT(DAYOFWEEK FROM date_value) AS INT64) + 5, 7) + 1               AS iso_day_of_week,
   FORMAT_DATE('%A', date_value)                                                     AS day_name,
 
-  -- Week attributes
+  -- Week attributes (ISO 8601 Monday-start weeks; avoids BigQuery Sunday-start week 0)
   CAST(CONCAT(
-    CAST(EXTRACT(YEAR  FROM date_value) AS STRING),
-    LPAD(CAST(EXTRACT(WEEK FROM date_value) AS STRING), 2, '0')
+    CAST(EXTRACT(ISOYEAR FROM date_value) AS STRING),
+    LPAD(CAST(EXTRACT(ISOWEEK FROM date_value) AS STRING), 2, '0')
   ) AS INT64)                                                                       AS week_key,
-  EXTRACT(WEEK FROM date_value)                                                     AS week_of_year,
-  DATE_TRUNC(date_value, WEEK)                                                      AS first_day_of_week,
-  DATE_ADD(DATE_TRUNC(date_value, WEEK), INTERVAL 6 DAY)                           AS last_day_of_week,
+  EXTRACT(ISOWEEK FROM date_value)                                                  AS week_of_year,
+  DATE_TRUNC(date_value, ISOWEEK)                                                   AS first_day_of_week,
+  DATE_ADD(DATE_TRUNC(date_value, ISOWEEK), INTERVAL 6 DAY)                         AS last_day_of_week,
 
   -- Month attributes
   CAST(CONCAT(

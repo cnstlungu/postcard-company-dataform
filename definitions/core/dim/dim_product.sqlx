@@ -19,7 +19,7 @@ CREATE TABLE IF NOT EXISTS ${self()} (
   is_current          BOOL    NOT NULL
 );
 
--- Step 1: expire rows where tracked attributes have changed
+-- Step 1: update same-day rows in place, or expire earlier-day rows, where tracked attributes have changed
 MERGE ${self()} AS target
 USING (
   SELECT
@@ -31,10 +31,18 @@ USING (
 ) AS source
 ON target.original_product_id = source.original_product_id
   AND target.is_current = TRUE
-WHEN MATCHED AND (
-    target.product_price != source.product_price
-  OR COALESCE(CAST(target.geography_key AS STRING), '') != COALESCE(CAST(source.geography_key AS STRING), '')
-  OR target.product_name != source.product_name
+WHEN MATCHED AND target.valid_from >= CURRENT_DATE() AND (
+    target.product_price IS DISTINCT FROM source.product_price
+  OR target.geography_key IS DISTINCT FROM source.geography_key
+  OR target.product_name IS DISTINCT FROM source.product_name
+) THEN UPDATE SET
+  product_name  = source.product_name,
+  geography_key = source.geography_key,
+  product_price = source.product_price
+WHEN MATCHED AND target.valid_from < CURRENT_DATE() AND (
+    target.product_price IS DISTINCT FROM source.product_price
+  OR target.geography_key IS DISTINCT FROM source.geography_key
+  OR target.product_name IS DISTINCT FROM source.product_name
 ) THEN UPDATE SET
   valid_to   = DATE_SUB(CURRENT_DATE(), INTERVAL 1 DAY),
   is_current = FALSE;

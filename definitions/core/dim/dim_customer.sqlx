@@ -19,4 +19,7 @@ SELECT
   customer_postal_code,
   sales_agent_key
 FROM ${ref("postcard_company_staging", "staging_customers")}
-QUALIFY ROW_NUMBER() OVER (PARTITION BY customer_key ORDER BY (SELECT NULL)) = 1
+QUALIFY ROW_NUMBER() OVER (
+  PARTITION BY customer_key
+  ORDER BY customer_first_name, customer_last_name, customer_address, customer_city, customer_country, customer_postal_code, customer_phone, sales_agent_key
+) = 1
