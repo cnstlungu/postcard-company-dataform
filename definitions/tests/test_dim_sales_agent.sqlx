@@ -1,6 +1,6 @@
 config {
   type: "test",
-  dataset: "dim_sales_agent",
+  dataset: { schema: "postcard_company_core", name: "dim_sales_agent" },
 }
 
 input "postcard_company_staging", "staging_resellers" {

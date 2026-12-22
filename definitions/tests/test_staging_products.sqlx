@@ -1,6 +1,6 @@
 config {
   type: "test",
-  dataset: "staging_products",
+  dataset: { schema: "postcard_company_staging", name: "staging_products" },
 }
 
 input "postcard_company_raw", "raw_products" {
