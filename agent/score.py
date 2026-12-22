@@ -59,6 +59,15 @@ READ_ONLY_STATEMENT = "SELECT"
 
 DEFAULT_TOLERANCE = {"number": 0.005, "percent": 0.25}  # relative; percentage points
 
+# Prevent hung bq CLI invocations from blocking scoring runs indefinitely.
+BQ_TIMEOUT = 120
+
+# Cap the number of columns inspected in a single answer row to prevent
+# SELECT * / shotgun queries from accidentally matching.
+MAX_ANSWER_COLUMNS = 10
+
+_PERCENT_COL_RE = re.compile(r"pct|percent|rate|ratio|share", re.I)
+
 
 class BigQueryError(Exception):
     pass
@@ -78,12 +87,15 @@ class Warehouse:
             raw=self.dataset("raw"), core=self.dataset("core"), analytics=self.dataset("analytics"),
         )
 
-    def _bq(self, sql, *flags):
+    def _bq(self, sql, *flags, timeout=BQ_TIMEOUT):
         cmd = ["bq", "query", f"--project_id={self.project}", f"--location={self.location}",
                "--use_legacy_sql=false", "--format=json", "--quiet", *flags]
         # The query goes in on stdin: one that opens with a `--` comment would
         # otherwise be read as a flag.
-        proc = subprocess.run(cmd, input=sql, capture_output=True, text=True)
+        try:
+            proc = subprocess.run(cmd, input=sql, capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise BigQueryError(f"bq query timed out after {timeout}s") from exc
         if proc.returncode != 0:
             raise BigQueryError((proc.stdout + proc.stderr).strip())
         return proc.stdout.strip()
@@ -140,22 +152,28 @@ def _unquote(option_value):
         return str(option_value).strip('"')
 
 
-def settings():
+def settings(path=None):
     """Project and location from workflow_settings.yaml, if it is there."""
-    path = ROOT / "workflow_settings.yaml"
+    path = ROOT / "workflow_settings.yaml" if path is None else Path(path)
     text = path.read_text() if path.exists() else ""
-    find = lambda key: (re.search(rf"^{key}:\s*(\S+)", text, re.M) or [None, None])[1]
+
+    def find(key):
+        m = re.search(rf"^{key}:\s*['\"]?([^'\"#\s]+)['\"]?", text, re.M)
+        return m.group(1) if m else None
+
     return find("defaultProject"), find("defaultLocation")
 
 
 # --- Comparing answers -------------------------------------------------------
 
 def _number(value):
+    if isinstance(value, bool):
+        return None
     try:
         number = float(value)
     except (TypeError, ValueError):
         return None
-    return None if math.isnan(number) else number
+    return number if math.isfinite(number) else None
 
 
 UP_WORDS = {"up", "increase", "increased", "higher", "rose", "grew", "growth", "gain"}
@@ -203,11 +221,21 @@ def matches(value, expected, kind, tolerance, row=None):
         return False
     if kind == "percent":
         # Accept -6.8, or the fraction -0.068. The sign is part of the answer:
-        # 6.8 for -6.8 counts only when another cell says "down".
+        # opposite signs never match even within tolerance, a contradicting
+        # direction cell ("up" vs negative, "down" vs positive) rejects, and
+        # an unsigned positive magnitude for a negative expected value counts
+        # only when another cell says "down".
+        if value is None and want != 0:
+            return False
+        direction = _direction(row)
+        if (want > 0 and direction < 0) or (want < 0 and direction > 0):
+            return False
         for g in (got, got * 100):
+            if want * g < 0:
+                if want < 0 < g and direction < 0 and abs(g + want) <= tolerance:
+                    return True
+                continue
             if abs(g - want) <= tolerance:
-                return True
-            if want < 0 <= g and abs(g + want) <= tolerance and _direction(row) < 0:
                 return True
         return False
     if want == 0:
@@ -219,11 +247,37 @@ def judge(result_rows, eval_, key):
     """PASS, or the known mistake the answer matches, or WRONG."""
     kind = eval_["kind"]
     tolerance = eval_.get("tolerance", DEFAULT_TOLERANCE.get(kind))
-    first = list(result_rows[0].values()) if result_rows else [None]
-    if any(matches(v, key["expected"], kind, tolerance, first) for v in first):
+    if result_rows:
+        row_dict = result_rows[0]
+        if len(row_dict) > MAX_ANSWER_COLUMNS:
+            return "WRONG", f"too many columns ({len(row_dict)}); expected a focused answer row"
+        first = list(row_dict.values())
+        if kind == "percent" and len(row_dict) > 1:
+            pct_cells = [v for col, v in row_dict.items() if _PERCENT_COL_RE.search(col)]
+            candidates = pct_cells if pct_cells else first
+        else:
+            candidates = first
+    else:
+        first = [None]
+        candidates = first
+
+    if any(matches(v, key["expected"], kind, tolerance, first) for v in candidates):
+        if len(candidates) > 1:
+            for column, label in eval_["traps"]:
+                trap_val = key.get(column)
+                if trap_val is None or matches(trap_val, key["expected"], kind, tolerance):
+                    continue
+                if kind != "text" and _number(trap_val) == 0:
+                    continue
+                if any(
+                    matches(v, trap_val, kind, tolerance, first)
+                    and not matches(v, key["expected"], kind, tolerance, first)
+                    for v in candidates
+                ):
+                    return "WRONG", f"ambiguous: row also matched a known mistake ({label})"
         return "PASS", ""
     for column, label in eval_["traps"]:
-        if any(matches(v, key[column], kind, tolerance, first) for v in first):
+        if any(matches(v, key[column], kind, tolerance, first) for v in candidates):
             return "TRAP", label
     return "WRONG", "matches neither the answer nor a known mistake"
 
@@ -275,9 +329,13 @@ The first row of the result must hold the answer."""
 
 
 def extract_sql(reply):
-    blocks = re.findall(r"```(?:sql|googlesql|bigquery)?\s*\n(.*?)```", reply, re.S | re.I)
-    if blocks:
-        return blocks[-1].strip()
+    blocks = re.findall(r"```([a-zA-Z0-9_-]*)[ \t]*\r?\n(.*?)```", reply, re.S)
+    tagged = [body for lang, body in blocks if lang.casefold() in {"sql", "googlesql", "bigquery"}]
+    if tagged:
+        return tagged[-1].strip()
+    untagged = [body for lang, body in blocks if lang == ""]
+    if untagged:
+        return untagged[-1].strip()
     return reply.strip()
 
 
