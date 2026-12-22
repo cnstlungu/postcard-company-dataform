@@ -40,6 +40,12 @@ WHERE bought_date_key IS NULL
 
 UNION ALL
 
+SELECT 'sales_agent_key not null', CAST(transaction_id AS STRING)
+FROM ${ref("postcard_company_core", "fact_sales")}
+WHERE sales_agent_key IS NULL
+
+UNION ALL
+
 SELECT 'qty not null', CAST(transaction_id AS STRING)
 FROM ${ref("postcard_company_core", "fact_sales")}
 WHERE qty IS NULL

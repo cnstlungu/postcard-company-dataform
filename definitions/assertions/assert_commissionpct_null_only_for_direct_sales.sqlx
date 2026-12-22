@@ -1,11 +1,11 @@
 config {
   tags: ["assertions"],
   type: "assertion",
-  description: "commission_pct must be NULL only for direct sales (sales_agent_key = 0); all resellers must have a non-NULL commission_pct"
+  description: "commissionpct in fact_sales must be NULL only for direct sales (sales_agent_key = 0); all reseller sales must have a non-NULL commissionpct"
 }
 
 SELECT *
-FROM ${ref("postcard_company_core", "dim_sales_agent")}
+FROM ${ref("postcard_company_core", "fact_sales")}
 WHERE
-  (sales_agent_key != 0 AND commission_pct IS NULL)
-  OR (sales_agent_key = 0 AND commission_pct IS NOT NULL)
+  (sales_agent_key != 0 AND commissionpct IS NULL)
+  OR (sales_agent_key = 0 AND commissionpct IS NOT NULL)
