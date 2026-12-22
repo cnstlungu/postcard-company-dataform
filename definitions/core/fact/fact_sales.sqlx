@@ -29,5 +29,5 @@ SELECT
   t.loaded_timestamp
 FROM ${ref("postcard_company_staging", "staging_transactions")} t
 LEFT JOIN ${ref("postcard_company_core", "dim_sales_agent")} sa ON t.reseller_id = sa.original_reseller_id
-${when(incremental(), `WHERE t.loaded_timestamp > (SELECT MAX(t2.loaded_timestamp) FROM ${self()} t2)`)}
+${when(incremental(), `WHERE t.loaded_timestamp > (SELECT COALESCE(MAX(t2.loaded_timestamp), TIMESTAMP '1900-01-01') FROM ${self()} t2)`)}
 QUALIFY ROW_NUMBER() OVER (PARTITION BY sales_key ORDER BY transaction_date DESC) = 1

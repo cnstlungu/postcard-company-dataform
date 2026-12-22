@@ -22,7 +22,7 @@ WITH trans_main AS (
     LOWER(status)              AS order_status,
     loaded_timestamp
   FROM ${ref("postcard_company_raw", "raw_transactions")}
-  ${when(incremental(), `WHERE loaded_timestamp > (SELECT MAX(loaded_timestamp) FROM ${self()})`)}
+  ${when(incremental(), `WHERE loaded_timestamp > (SELECT COALESCE(MAX(loaded_timestamp), TIMESTAMP '1900-01-01') FROM ${self()})`)}
 )
 
 SELECT
@@ -44,4 +44,3 @@ SELECT
 FROM trans_main t
 LEFT JOIN ${ref("postcard_company_core", "dim_product")}     p  ON t.product_id  = p.original_product_id AND p.is_current = TRUE
 LEFT JOIN ${ref("postcard_company_core", "dim_channel")}     c  ON t.channel_id  = c.channel_key
-LEFT JOIN ${ref("postcard_company_core", "dim_customer")}    cu ON t.customer_key = cu.customer_key
